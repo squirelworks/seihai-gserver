@@ -174,9 +174,12 @@ folder is the world.
 ## Settings
 
 The server reads `config/server.txt` in the world folder: one `key = value` per
-line, `#` for comments, every line optional. The sample
-[`world/config/server.txt`](world/config/server.txt) lists every setting with its
-default and a comment. The main groups:
+line, `#` for comments, every line optional. The
+[native world and configuration reference](docs/CONFIGURATION.md) describes the
+parser, defaults, precedence and supported settings. The sample
+[`world/config/server.txt`](world/config/server.txt) lists operational defaults
+and commented rule-dependent examples; specialized 3D diagnostics remain in
+[docs/GRAAL3D.md](docs/GRAAL3D.md). The main groups:
 
 | Settings | What they set |
 | --- | --- |
