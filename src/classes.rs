@@ -12,8 +12,9 @@
 //! `PLO_UNKNOWN133` (133) behind `PLO_RAWDATA` (3.153 to 5.12, including
 //! 4.20r8) get the bytecode in 133: `GCHAR` length and the name, then the
 //! compiled class script whole, the compiler's `\n` included. A CRC that
-//! already matches is not answered. A name the world does not have gets
-//! 133 with the name only (an empty class), so `join` can still finish.
+//! already matches and is nonzero is not answered. A name the world does
+//! not have gets 133 with the name only (an empty class), so `join` can
+//! still finish.
 //! Builds that dropped 133 (5.24 on) get nothing here; their 197 path is
 //! not implemented yet.
 //!
@@ -232,8 +233,8 @@ impl Classes {
     }
 
     /// Answer `PLI_UPDATECLASS`: `crc` is the client's `GINT5`, `name` the
-    /// rest. `None` when the build reads no 133, or when its CRC already
-    /// matches.
+    /// rest. `None` when the build reads no 133, or when its nonzero CRC
+    /// already matches.
     pub fn answer(&self, name: &str, crc: u32, to: impl Into<ClientProfile>) -> Option<Vec<u8>> {
         let to = to.into();
         if !reads_class(&to) {
@@ -241,7 +242,8 @@ impl Classes {
         }
         match self.get(name) {
             Some(class) => {
-                if class.checksum(to) == crc {
+                // Zero means no cached body, even when this class is empty.
+                if crc != 0 && class.checksum(to) == crc {
                     None
                 } else {
                     class.bytecode_message(to)
