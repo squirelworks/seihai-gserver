@@ -4406,6 +4406,95 @@ mod tests {
     use super::*;
     use seihai_core::protocol::SessionState;
 
+    #[test]
+    fn an_uncached_empty_class_request_gets_the_empty_reply() {
+        struct Owned(PathBuf);
+        impl Drop for Owned {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let root =
+            std::env::temp_dir().join(format!("seihai-empty-class-request-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let owned = Owned(root);
+        let scripts = owned.0.join("scripts");
+        let mut classes = crate::classes::Classes::load(&scripts);
+        classes.set("Empty", "").unwrap();
+        classes
+            .set("Live", "if (created) {\n  setstring client.classok,1;\n}\n")
+            .unwrap();
+        assert!(std::fs::read(scripts.join("Empty.txt")).unwrap().is_empty());
+        drop(classes);
+
+        let request = |task: &mut WorldTask, player, name: &[u8], crc: u32| {
+            let mut raw = Vec::new();
+            crate::wire::gint5(u64::from(crc), &mut raw);
+            raw.extend_from_slice(name);
+            task.handle(WorldIn::UpdateClass { player, raw });
+        };
+        let drain = |rx: &mut mpsc::UnboundedReceiver<Vec<Vec<u8>>>| {
+            let mut frames = Vec::new();
+            while let Ok(batch) = rx.try_recv() {
+                frames.extend(batch);
+            }
+            frames
+        };
+        for (version, reads_class) in [
+            (ClientVersion::V404R2, true),
+            (ClientVersion::V420R8, true),
+            (ClientVersion::V222, false),
+            (ClientVersion::V524R4, false),
+        ] {
+            let world = World::new(5, blank());
+            world.set_scripts_dir(scripts.clone());
+            let mut task = world.task.lock().unwrap().take().unwrap();
+            let (out, mut rx) = outbox();
+            let id = task
+                .join("viewer", version, version.encryption(), out)
+                .unwrap();
+            assert_eq!(task.classes.get("Empty").unwrap().checksum(version), 0);
+            if !reads_class {
+                request(&mut task, id, b"Empty", 0);
+                assert!(drain(&mut rx).is_empty(), "{version:?}");
+                request(&mut task, id, b"Missing", 0);
+                assert!(drain(&mut rx).is_empty(), "{version:?}");
+                continue;
+            }
+
+            // The existing missing-class response proves this request route.
+            request(&mut task, id, b"Missing", 0);
+            assert_eq!(
+                drain(&mut rx),
+                vec![b"\x84\x20\x20\x2a\n\xa5\x27Missing\n".to_vec()],
+                "{version:?}"
+            );
+            let crc = task.classes.get("Live").unwrap().checksum(version);
+            assert_ne!(crc, 0);
+            request(&mut task, id, b"Live", 0);
+            let sent = drain(&mut rx);
+            assert_eq!(sent.len(), 1);
+            let messages = seihai_core::protocol::split_messages(&sent[0]);
+            assert_eq!(messages.len(), 1);
+            assert_eq!(messages[0].id, crate::wire::ids::PLO_UNKNOWN133);
+            assert!(messages[0].payload.starts_with(b"$Live"));
+            assert!(messages[0].payload.len() > 6, "the script is present");
+            request(&mut task, id, b"Live", crc);
+            assert!(drain(&mut rx).is_empty(), "a nonzero cache hit stays quiet");
+
+            // Zero means uncached, even when the accepted class is empty.
+            for _ in 0..2 {
+                request(&mut task, id, b"eMpTy", 0);
+                assert_eq!(
+                    drain(&mut rx),
+                    vec![b"\x84\x20\x20\x28\n\xa5\x25Empty\n".to_vec()],
+                    "{version:?}"
+                );
+            }
+        }
+        assert!(std::fs::read(scripts.join("Empty.txt")).unwrap().is_empty());
+    }
+
     fn flags_retry_after_file_error(clearing: bool) {
         struct Owned(std::path::PathBuf);
         impl Drop for Owned {
