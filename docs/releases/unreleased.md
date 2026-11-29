@@ -1,5 +1,7 @@
 Notes for the next seihai-gserver release.
 
+- Fix: an explicit RC server-flags set retries file persistence even when the requested list already matches live state. After a failed save, changed or empty lists can be saved by retrying without duplicate client/NPC notifications; changed-request ordering and error reporting remain unchanged.
+
 - Fix: create a missing parent directory before saving server flags, so a new world without an optional config directory retains accepted flags after reload. Keep the existing live-update, temporary-file and error-reporting behavior; cover delivery, replacement, deletion and fresh-world replay.
 
 - Docs: add a native-world configuration reference for parser syntax, defaults, command-line precedence and existing operational settings. Complete the default-off operational sample, including the blank HQ-password setting; distinguish specialized diagnostics and rule-derived defaults. No runtime behavior or release/migration criterion changes.
