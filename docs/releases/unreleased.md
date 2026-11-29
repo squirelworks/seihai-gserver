@@ -1,5 +1,7 @@
 Notes for the next seihai-gserver release.
 
+- Fix: refuse an RC directory listing when an entry cannot fit its existing one-byte record length, instead of emitting a malformed listing. Keep the previously selected folder and permit recovery after the oversized entry is removed; preserve file names, data and rights policies.
+
 - Fix: answer zero-CRC uncached requests for accepted empty class files with the existing name-only class reply. Keep nonzero matching-cache suppression and profile gates; cover real class save/reload and the production world handler without claiming legacy client execution or join completion.
 
 - Fix: an explicit RC server-flags set retries file persistence even when the requested list already matches live state. After a failed save, changed or empty lists can be saved by retrying without duplicate client/NPC notifications; changed-request ordering and error reporting remain unchanged.

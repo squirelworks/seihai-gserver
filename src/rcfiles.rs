@@ -22,6 +22,9 @@
 //!
 //! Any other 67 is a refusal, and says why. A get or put names a file in
 //! the folder of the last list, as with the fork.
+//! A directory with a record too large for its GCHAR length is refused as a
+//! whole, leaving the previous successfully listed folder selected. This does
+//! not change which file names or rights individual operations accept.
 //!
 //! Rights are `FOLDER` lines in the account file (`accounts.rs`), one per
 //! right: `r` or `rw`, a space, then a folder and a file mask, as
@@ -381,8 +384,14 @@ impl Browser {
             gstring(if *write { b"rw" } else { b"r" }, &mut rec);
             gint5(*size, &mut rec);
             gint5(*time, &mut rec);
+            if rec.len() > 0xDF {
+                return (
+                    vec![refusal("A directory entry is too long to list.")],
+                    format!("list {f}: directory entry exceeds its GCHAR length"),
+                );
+            }
             p.push(b' ');
-            p.push(gchar(rec.len().min(0xDF) as u8));
+            p.push(gchar(rec.len() as u8));
             p.extend(rec);
         }
         let n = entries.len();
@@ -930,5 +939,103 @@ mod tests {
             dispatch(&mut replacement, &mut browser, &small),
             ["Uploaded file asset.bin"]
         );
+    }
+
+    #[test]
+    fn oversized_directory_records_refuse_the_list_and_preserve_the_last_folder() {
+        struct Fixture(std::path::PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        for (rights, fits) in [("r", 210usize), ("rw", 209usize)] {
+            let root =
+                std::env::temp_dir().join(format!("seihai-rcdir-{}-{rights}", std::process::id()));
+            std::fs::create_dir(&root).unwrap();
+            let fixture = Fixture(root);
+            for folder in ["a", "b"] {
+                std::fs::create_dir(fixture.0.join(folder)).unwrap();
+            }
+            let fitting = "a".repeat(fits);
+            let oversized = "a".repeat(fits + 1);
+            assert!(safe_name(&fitting) && safe_name(&oversized));
+            std::fs::write(fixture.0.join("a").join(&fitting), b"fits").unwrap();
+            std::fs::write(fixture.0.join("b").join(&oversized), b"too long to list").unwrap();
+            std::fs::write(fixture.0.join("a/z.nw"), b"previous folder").unwrap();
+            std::fs::write(fixture.0.join("b/z.nw"), b"new folder").unwrap();
+            let rules = [format!("{rights} a/*"), format!("{rights} b/*")];
+            let cd = |browser: &mut Browser, folder: &str| {
+                let request = seihai_rc::files::cd_message(folder).unwrap();
+                let request = split_messages(&request).remove(0);
+                let output = browser.run(parse(request.id, &request.payload).unwrap()).0;
+                output
+                    .iter()
+                    .flat_map(|frame| split_messages(frame))
+                    .collect::<Vec<_>>()
+            };
+            let names = |messages: &[seihai_core::protocol::Message]| {
+                let directory = messages
+                    .iter()
+                    .find(|m| m.id == PLO_RC_FILEBROWSER_DIR)
+                    .unwrap();
+                seihai_rc::files::parse_dir(&directory.payload).unwrap()
+            };
+            let refused = |messages: &[seihai_core::protocol::Message]| {
+                let directory = messages
+                    .iter()
+                    .find(|m| m.id == PLO_RC_FILEBROWSER_DIR)
+                    .map(|m| seihai_rc::files::parse_dir(&m.payload));
+                assert!(
+                    directory.is_none(),
+                    "expected refusal; peer directory result: {directory:?}"
+                );
+                assert_eq!(messages.len(), 1);
+                assert_eq!(messages[0].id, PLO_RC_FILEBROWSER_MESSAGE);
+                assert!(!text(&messages[0].payload).starts_with("Folder changed to "));
+                assert!(text(&messages[0].payload).contains("directory entry"));
+            };
+            let down = |browser: &mut Browser| {
+                let output = browser.run(Op::Down("z.nw".into())).0;
+                let message = split_messages(&output[0]).remove(0);
+                assert_eq!(message.id, PLO_FILE);
+                seihai_rc::files::parse_file_body(&message.payload)
+                    .unwrap()
+                    .1
+            };
+            let mut browser = Browser::new(&fixture.0, &rules);
+            assert_eq!(
+                names(&cd(&mut browser, "a")),
+                vec![fitting.clone(), "z.nw".into()]
+            );
+            assert_eq!(down(&mut browser), b"previous folder");
+            // A complete record needs its name and rights lengths plus ten metadata bytes.
+            // Refuse the whole action rather than truncate a name or emit a partial listing.
+            refused(&cd(&mut browser, "b"));
+            assert_eq!(down(&mut browser), b"previous folder");
+            assert_eq!(
+                std::fs::read(fixture.0.join("b").join(&oversized)).unwrap(),
+                b"too long to list"
+            );
+            std::fs::remove_file(fixture.0.join("b").join(&oversized)).unwrap();
+            assert_eq!(names(&cd(&mut browser, "b")), vec!["z.nw"]);
+            assert_eq!(down(&mut browser), b"new folder");
+            // A refused first listing must not select a folder either.
+            std::fs::write(fixture.0.join("b").join(&oversized), b"too long to list").unwrap();
+            let mut fresh = Browser::new(&fixture.0, &rules);
+            refused(&cd(&mut fresh, "b"));
+            let output = fresh.run(Op::Down("z.nw".into())).0;
+            let message = split_messages(&output[0]).remove(0);
+            assert_eq!(message.id, PLO_RC_FILEBROWSER_MESSAGE);
+            assert_eq!(message.payload, b"Open a folder first.");
+            assert_eq!(
+                std::fs::read(fixture.0.join("a/z.nw")).unwrap(),
+                b"previous folder"
+            );
+            assert_eq!(
+                std::fs::read(fixture.0.join("b/z.nw")).unwrap(),
+                b"new folder"
+            );
+        }
     }
 }
