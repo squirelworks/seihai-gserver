@@ -4400,6 +4400,134 @@ mod tests {
     use super::*;
     use seihai_core::protocol::SessionState;
 
+    fn flags_retry_after_file_error(clearing: bool) {
+        struct Owned(std::path::PathBuf);
+        impl Drop for Owned {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let root = std::env::temp_dir().join(format!(
+            "seihai-server-flags-explicit-retry-{}-{}",
+            std::process::id(),
+            if clearing { "empty" } else { "changed" }
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let owned = Owned(root);
+        std::fs::create_dir(owned.0.join("config")).unwrap();
+        let path = owned.0.join("config/serverflags.txt");
+        let make = || {
+            let world = World::new(5, blank());
+            world.set_server_flags_file(path.clone());
+            let mut slot = world.task.lock().unwrap();
+            slot.take().unwrap()
+        };
+        let apply = |task: &mut WorldTask, flags: &[String]| {
+            // SET and GET use the same documented count/GSTRING payload.
+            let packet = crate::rcserver::flags_reply(flags);
+            let packet = seihai_core::protocol::split_messages(&packet).remove(0);
+            let Some(crate::rcserver::Op::FlagsSet(flags)) =
+                crate::rcserver::parse(crate::rcserver::PLI_RC_SERVERFLAGSSET, &packet.payload)
+            else {
+                panic!("the flag list did not parse");
+            };
+            let (reply, mut answer) = oneshot::channel();
+            task.handle(WorldIn::SetServerFlags { flags, reply });
+            answer.try_recv().unwrap();
+        };
+        let drain = |rx: &mut mpsc::UnboundedReceiver<Vec<Vec<u8>>>| {
+            let mut out = Vec::new();
+            while let Ok(batch) = rx.try_recv() {
+                for frame in batch {
+                    out.extend(
+                        seihai_core::protocol::split_messages(&frame)
+                            .into_iter()
+                            .map(|m| (m.id, m.payload)),
+                    );
+                }
+            }
+            out
+        };
+        let mut task = make();
+        let (out, mut rx) = outbox();
+        task.join("alice", ClientVersion::V222, EncryptionGen::Gen5, out)
+            .unwrap();
+        let before = vec!["server.door=before".into(), "server.weather=sunny".into()];
+        apply(&mut task, &before);
+        let original = std::fs::read(&path).unwrap();
+        assert_eq!(original, b"server.door=before\nserver.weather=sunny\n");
+        assert_eq!(drain(&mut rx).len(), 2);
+
+        let wanted: Vec<String> = if clearing {
+            Vec::new()
+        } else {
+            vec!["server.door=after".into(), "server.weather=sunny".into()]
+        };
+        let tmp = path.with_extension("txt.new");
+        std::fs::create_dir(&tmp).unwrap();
+        apply(&mut task, &wanted);
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        let live: Vec<_> = task
+            .server_flags
+            .iter()
+            .map(|(n, v)| flag_text(n, v))
+            .collect();
+        assert_eq!(live, wanted);
+        let first = drain(&mut rx);
+        if clearing {
+            assert_eq!(
+                first,
+                vec![
+                    (PLO_FLAGDEL, b"server.door".to_vec()),
+                    (PLO_FLAGDEL, b"server.weather".to_vec()),
+                ]
+            );
+        } else {
+            assert_eq!(first, vec![(PLO_FLAGSET, b"server.door=after".to_vec())]);
+        }
+
+        // This is an explicit retry of the whole RC request, not a timer.
+        std::fs::remove_dir(&tmp).unwrap();
+        apply(&mut task, &wanted);
+        assert!(
+            drain(&mut rx).is_empty(),
+            "unchanged live flags are not rebroadcast"
+        );
+        let expected = if clearing {
+            ""
+        } else {
+            "server.door=after\nserver.weather=sunny\n"
+        };
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+        let mut reloaded = make();
+        assert_eq!(reloaded.server_flags, task.server_flags);
+        let (out, mut replay) = outbox();
+        let id = reloaded
+            .join("bob", ClientVersion::V222, EncryptionGen::Gen5, out)
+            .unwrap();
+        reloaded.send_server_flags(id);
+        let replayed: Vec<_> = drain(&mut replay)
+            .into_iter()
+            .map(|(id, p)| {
+                assert_eq!(id, PLO_FLAGSET);
+                crate::wire::text(&p)
+            })
+            .collect();
+        assert_eq!(replayed, wanted);
+        assert_eq!(task.players.len(), 1);
+        assert!(!tmp.exists());
+    }
+
+    #[test]
+    fn an_explicit_rc_flag_retry_saves_unchanged_live_values() {
+        flags_retry_after_file_error(false);
+    }
+
+    #[test]
+    fn an_explicit_empty_rc_flag_retry_does_not_resurrect_old_flags() {
+        flags_retry_after_file_error(true);
+    }
+
     #[test]
     fn server_flags_create_their_parent_and_survive_world_reload() {
         struct Owned(std::path::PathBuf);
