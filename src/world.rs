@@ -4264,6 +4264,12 @@ impl WorldTask {
             .map(|f| split_flag(f))
             .filter(|(n, _)| !n.is_empty())
             .collect();
+        // An explicit RC retry must also retry a previous failed file save.
+        // Equal live values do not need another client/NPC notification.
+        if new == self.server_flags {
+            self.save_server_flags();
+            return;
+        }
         let gone: Vec<String> = self
             .server_flags
             .keys()

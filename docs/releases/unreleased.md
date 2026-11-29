@@ -1,6 +1,6 @@
 Notes for the next seihai-gserver release.
 
-- Regression in progress: cover explicit RC server-flag retries after a failed file save, for changed and empty lists. Baseline execution pending; not ready for merge.
+- Fix: an explicit RC server-flags set retries file persistence even when the requested list already matches live state. After a failed save, changed or empty lists can be saved by retrying without duplicate client/NPC notifications; changed-request ordering and error reporting remain unchanged.
 
 - Fix: create a missing parent directory before saving server flags, so a new world without an optional config directory retains accepted flags after reload. Keep the existing live-update, temporary-file and error-reporting behavior; cover delivery, replacement, deletion and fresh-world replay.
 
