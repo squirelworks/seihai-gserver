@@ -1,5 +1,6 @@
 # seihai-gserver settings: key = value, `#` starts a comment.
-# Every line is optional; these are the defaults unless noted.
+# Every line is optional; these are the operational defaults unless noted.
+# Reference: docs/CONFIGURATION.md (specialized diagnostics stay in GRAAL3D.md).
 
 name = Seihai Lab
 # Listen on loopback only. Set 0.0.0.0 to let other machines in.
@@ -108,6 +109,9 @@ listserver_secure = true
 # The listserver's public key (base64), as it prints at start. Empty: trust
 # it on the first connection and pin it in config/listserver.pin.
 listserver_key =
+# HQ password for an allow-list row on the listserver. Empty by default.
+# A # starts a comment even inside this value; the parser has no quoting escape.
+listserver_hq_password =
 # Check passwords with the listserver (VERIACC2) instead of the local
 # accounts' hashes. The local account file still keeps the player's state
 # and is made, with no password, on the first login.
@@ -122,6 +126,23 @@ listserver_ip =
 # which is safe for both. 2 serves them as beta 2 (gmap warps and gmap
 # props); use it only where no beta 1 players connect.
 newworld_beta = 1
+
+
+# Optional Torque 3D mode. These operational settings keep its default OFF.
+# Setup and compatibility: docs/GRAAL3D-SETUP.md and docs/GRAAL3D.md.
+graal3d = false
+# 0 derives the UDP port from the TCP port plus one.
+graal3d_port = 0
+graal3d_shapecheck = skip
+graal3d_edit = off
+graal3d_pushterrain = false
+# Distance scoping: off, on or auto. Radius/margin are world units.
+graal3d_scope = off
+graal3d_scoperadius = 1100
+graal3d_scopehysteresis = 200
+graal3d_scopeauto = 2000
+# Minimum data-packet spacing in ms; supported range is 10 to 1000.
+graal3d_sendms = 50
 
 # Anti-cheat (src/anticheat.rs). Off by default: a check can only guess,
 # and a wrong guess hurts honest players. Turned on, each check only logs
