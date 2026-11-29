@@ -4291,7 +4291,12 @@ impl WorldTask {
             text.push('\n');
         }
         let tmp = path.with_extension("txt.new");
-        let r = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path));
+        let r = path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&tmp, text))
+            .and_then(|()| std::fs::rename(&tmp, path));
         if let Err(e) = r {
             eprintln!("{}: {e}", path.display());
         }
