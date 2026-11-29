@@ -4396,6 +4396,105 @@ mod tests {
     use seihai_core::protocol::SessionState;
 
     #[test]
+    fn server_flags_create_their_parent_and_survive_world_reload() {
+        struct Owned(std::path::PathBuf);
+        impl Drop for Owned {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let root = std::env::temp_dir().join(format!(
+            "seihai-server-flags-new-world-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let owned = Owned(root);
+        let path = owned.0.join("config/serverflags.txt");
+        assert!(!path.parent().unwrap().exists());
+
+        let make = || {
+            let world = World::new(5, blank());
+            world.set_server_flags_file(path.clone());
+            let mut slot = world.task.lock().unwrap();
+            slot.take().unwrap()
+        };
+        let mut task = make();
+        assert!(task.server_flags.is_empty());
+        let (out, mut rx) = outbox();
+        let id = task
+            .join("alice", ClientVersion::V222, EncryptionGen::Gen5, out)
+            .unwrap();
+        let set = |task: &mut WorldTask, name: &[u8], value: &[u8]| {
+            task.apply_npc(Message::ServerFlag {
+                name: name.to_vec(),
+                set: true,
+                value: value.to_vec(),
+            });
+        };
+        let messages = |rx: &mut mpsc::UnboundedReceiver<Vec<Vec<u8>>>| {
+            let mut messages = Vec::new();
+            while let Ok(batch) = rx.try_recv() {
+                for frame in batch {
+                    messages.extend(seihai_core::protocol::split_messages(&frame));
+                }
+            }
+            messages
+        };
+        set(&mut task, b"server.door", b"open");
+        assert_eq!(
+            task.server_flags.get("server.door").map(String::as_str),
+            Some("open")
+        );
+        assert_eq!(
+            messages(&mut rx),
+            vec![(PLO_FLAGSET, b"server.door=open".to_vec())]
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "server.door=open\n"
+        );
+
+        // Existing-directory replacements retain every other stored flag.
+        set(&mut task, b"server.weather", b"sunny");
+        set(&mut task, b"server.door", b"closed");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "server.door=closed\nserver.weather=sunny\n"
+        );
+        task.apply_npc(Message::ServerFlag {
+            name: b"server.weather".to_vec(),
+            set: false,
+            value: Vec::new(),
+        });
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "server.door=closed\n"
+        );
+        let mut reloaded = make();
+        assert_eq!(reloaded.server_flags, task.server_flags);
+        let (out, mut replay) = outbox();
+        let fresh_id = reloaded
+            .join("bob", ClientVersion::V222, EncryptionGen::Gen5, out)
+            .unwrap();
+        reloaded.send_server_flags(fresh_id);
+        assert_eq!(
+            messages(&mut replay),
+            vec![(PLO_FLAGSET, b"server.door=closed".to_vec())]
+        );
+
+        // An empty final list is still persisted and reloads empty.
+        task.apply_npc(Message::ServerFlag {
+            name: b"server.door".to_vec(),
+            set: false,
+            value: Vec::new(),
+        });
+        assert!(std::fs::read(&path).unwrap().is_empty());
+        assert!(make().server_flags.is_empty());
+        assert_eq!(task.players.get(&id).unwrap().account, "alice");
+        assert!(!path.with_extension("txt.new").exists());
+    }
+
+    #[test]
     fn a_serverside_trigger_that_reaches_no_script_says_why() {
         let task = World::new(5, blank()).task.lock().unwrap().take().unwrap();
         let trigger = |w: &str| {
