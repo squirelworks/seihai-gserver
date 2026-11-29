@@ -22,6 +22,9 @@
 //!
 //! Any other 67 is a refusal, and says why. A get or put names a file in
 //! the folder of the last list, as with the fork.
+//! A directory with a record too large for its GCHAR length is refused as a
+//! whole, leaving the previous successfully listed folder selected. This does
+//! not change which file names or rights individual operations accept.
 //!
 //! Rights are `FOLDER` lines in the account file (`accounts.rs`), one per
 //! right: `r` or `rw`, a space, then a folder and a file mask, as
@@ -381,8 +384,14 @@ impl Browser {
             gstring(if *write { b"rw" } else { b"r" }, &mut rec);
             gint5(*size, &mut rec);
             gint5(*time, &mut rec);
+            if rec.len() > 0xDF {
+                return (
+                    vec![refusal("A directory entry is too long to list.")],
+                    format!("list {f}: directory entry exceeds its GCHAR length"),
+                );
+            }
             p.push(b' ');
-            p.push(gchar(rec.len().min(0xDF) as u8));
+            p.push(gchar(rec.len() as u8));
             p.extend(rec);
         }
         let n = entries.len();
