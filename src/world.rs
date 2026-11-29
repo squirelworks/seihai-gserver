@@ -4435,7 +4435,11 @@ mod tests {
             let mut messages = Vec::new();
             while let Ok(batch) = rx.try_recv() {
                 for frame in batch {
-                    messages.extend(seihai_core::protocol::split_messages(&frame));
+                    messages.extend(
+                        seihai_core::protocol::split_messages(&frame)
+                            .into_iter()
+                            .map(|m| (m.id, m.payload)),
+                    );
                 }
             }
             messages
