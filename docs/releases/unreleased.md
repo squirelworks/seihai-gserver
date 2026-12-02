@@ -1,5 +1,7 @@
 Notes for the next seihai-gserver release.
 
+- Tests: cover failed NC class/weapon saves retaining live assets and saved backups, then identical retry and fresh reload at the original file paths. No production or durability-policy change.
+
 - Tests: cover RC options and folder-config save failures, retained files and explicit retry/readback using the project RC producer and reader. No production behavior or durability guarantee changes.
 
 - Fix: refuse an RC directory listing when an entry cannot fit its existing one-byte record length, instead of emitting a malformed listing. Keep the previously selected folder and permit recovery after the oversized entry is removed; preserve file names, data and rights policies.

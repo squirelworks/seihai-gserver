@@ -4900,6 +4900,115 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn nc_save_failure_retains_assets_and_allows_identical_retry() {
+        use crate::nc::{StoreAnswer, StoreOp};
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let root =
+            std::env::temp_dir().join(format!("seihai-nc-save-failure-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let fixture = Fixture(root);
+        std::fs::create_dir(fixture.0.join("scripts")).unwrap();
+        std::fs::create_dir(fixture.0.join("weapons")).unwrap();
+        let class_path = fixture.0.join("scripts/Fixture.TXT");
+        let weapon_path = fixture.0.join("weapons/noncanonical.TXT");
+        let old_class = "if (created) { this.on = 1; }";
+        let new_class = "if (created) { this.on = 2; }";
+        let old_weapon = "GRAWP001\nREALNAME Bell\nIMAGE bell.png\nSCRIPT\nsay2 old;\nSCRIPTEND\n";
+        std::fs::write(&class_path, old_class).unwrap();
+        std::fs::write(&weapon_path, old_weapon).unwrap();
+        let other_class = fixture.0.join("scripts/Other.txt");
+        let other_weapon = fixture.0.join("weapons/other.txt");
+        std::fs::write(&other_class, "// retained class").unwrap();
+        let retained_weapon =
+            "GRAWP001\nREALNAME Other\nIMAGE other.png\nSCRIPT\nsay2 retained;\nSCRIPTEND\n";
+        std::fs::write(&other_weapon, retained_weapon).unwrap();
+        let mut task = World::new(5, blank()).task.lock().unwrap().take().unwrap();
+        task.classes = crate::classes::Classes::load(&fixture.0.join("scripts"));
+        task.weapons = crate::weapons::Weapons::load(&fixture.0.join("weapons"));
+        let class_request = || StoreOp::ClassSet("FIXTURE".into(), new_class.into());
+        let weapon_request = || StoreOp::WeaponSet {
+            name: "Bell".into(),
+            image: "new.png".into(),
+            script: "say2 new;".into(),
+        };
+        let class_names = task.nc_store(StoreOp::ClassNames);
+        let weapon_names = task.nc_store(StoreOp::WeaponNames);
+        let old_weapon_answer = task.nc_store(StoreOp::WeaponGet("Bell".into()));
+        assert!(
+            matches!(&old_weapon_answer, StoreAnswer::Weapon(Some((image, source)))
+            if image == "bell.png" && source.contains("say2 old;"))
+        );
+        for path in [&class_path, &weapon_path] {
+            std::fs::rename(path, path.with_extension("saved")).unwrap();
+            std::fs::create_dir(path).unwrap();
+        }
+        assert_eq!(task.nc_store(class_request()), StoreAnswer::Done(false));
+        assert_eq!(task.nc_store(weapon_request()), StoreAnswer::Done(false));
+        assert_eq!(
+            task.nc_store(StoreOp::ClassGet("fixture".into())),
+            StoreAnswer::Class(Some(old_class.into()))
+        );
+        assert_eq!(
+            task.nc_store(StoreOp::WeaponGet("bell".into())),
+            old_weapon_answer
+        );
+        assert_eq!(task.nc_store(StoreOp::ClassNames), class_names);
+        assert_eq!(task.nc_store(StoreOp::WeaponNames), weapon_names);
+        assert_eq!(
+            std::fs::read(&class_path.with_extension("saved")).unwrap(),
+            old_class.as_bytes()
+        );
+        assert_eq!(
+            std::fs::read(&weapon_path.with_extension("saved")).unwrap(),
+            old_weapon.as_bytes()
+        );
+        assert_eq!(std::fs::read(&other_class).unwrap(), b"// retained class");
+        assert_eq!(
+            std::fs::read(&other_weapon).unwrap(),
+            retained_weapon.as_bytes()
+        );
+        for path in [&class_path, &weapon_path] {
+            std::fs::remove_dir(path).unwrap();
+            std::fs::rename(path.with_extension("saved"), path).unwrap();
+        }
+        assert_eq!(task.nc_store(class_request()), StoreAnswer::Done(true));
+        assert_eq!(task.nc_store(weapon_request()), StoreAnswer::Done(true));
+        assert_eq!(
+            task.nc_store(StoreOp::ClassGet("fixture".into())),
+            StoreAnswer::Class(Some(new_class.into()))
+        );
+        assert!(matches!(task.nc_store(StoreOp::WeaponGet("Bell".into())),
+            StoreAnswer::Weapon(Some((image, source))) if image == "new.png" && source == "say2 new;"));
+        assert_eq!(std::fs::read(&class_path).unwrap(), new_class.as_bytes());
+        let expected = crate::weapons::Weapon::new("Bell", "new.png", "say2 new;").to_text();
+        assert_eq!(std::fs::read(&weapon_path).unwrap(), expected.as_bytes());
+        let fresh_classes = crate::classes::Classes::load(&fixture.0.join("scripts"));
+        let fresh_weapons = crate::weapons::Weapons::load(&fixture.0.join("weapons"));
+        assert_eq!(fresh_classes.get("fixture").unwrap().source, new_class);
+        let fresh_weapon = fresh_weapons.get("bell").unwrap();
+        assert_eq!(fresh_weapon.image, "new.png");
+        assert_eq!(fresh_weapon.source, "say2 new;\n");
+        assert!(fresh_classes.get("other").is_some());
+        assert!(fresh_weapons.get("other").is_some());
+        assert_eq!(std::fs::read(&other_class).unwrap(), b"// retained class");
+        assert_eq!(
+            std::fs::read(&other_weapon).unwrap(),
+            retained_weapon.as_bytes()
+        );
+        let mut names: Vec<_> = std::fs::read_dir(fixture.0.join("scripts"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["Fixture.TXT", "Other.txt"]);
+    }
+
     fn outbox() -> (Outbox, mpsc::UnboundedReceiver<Vec<Vec<u8>>>) {
         mpsc::unbounded_channel()
     }
