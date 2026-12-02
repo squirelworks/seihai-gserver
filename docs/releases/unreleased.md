@@ -1,5 +1,7 @@
 Notes for the next seihai-gserver release.
 
+- Tests: cover RC options and folder-config save failures, retained files and explicit retry/readback using the project RC producer and reader. No production behavior or durability guarantee changes.
+
 - Fix: refuse an RC directory listing when an entry cannot fit its existing one-byte record length, instead of emitting a malformed listing. Keep the previously selected folder and permit recovery after the oversized entry is removed; preserve file names, data and rights policies.
 
 - Fix: answer zero-CRC uncached requests for accepted empty class files with the existing name-only class reply. Keep nonzero matching-cache suppression and profile gates; cover real class save/reload and the production world handler without claiming legacy client execution or join completion.
