@@ -5009,6 +5009,91 @@ mod tests {
         assert_eq!(names, ["Fixture.TXT", "Other.txt"]);
     }
 
+    #[test]
+    fn failed_level_reload_retains_the_cache_then_recovers_at_the_same_timestamp() {
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let root = std::env::temp_dir().join(format!(
+            "seihai-level-reload-recovery-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let fixture = Fixture(root);
+        let path = fixture.0.join("Start.nw");
+        std::fs::write(
+            &path,
+            "GLEVNW01\nBOARD 0 0 2 0 ABAB\nLINK other.nw 0 0 1 1 30 30\n",
+        )
+        .unwrap();
+        std::fs::write(fixture.0.join("other.nw"), "GLEVNW01\n").unwrap();
+        let mut task = World::new(5, blank()).task.lock().unwrap().take().unwrap();
+        task.levels.dir = fixture.0.clone();
+        let old = task.find_level("start.nw").unwrap();
+        let unrelated = task.find_level("other.nw").unwrap();
+        assert_eq!(&old.board[..2], &[1, 1]);
+        assert_eq!(old.links.len(), 1);
+        assert!(task.players.is_empty());
+
+        std::fs::remove_file(&path).unwrap();
+        task.check_levels();
+        assert!(Arc::ptr_eq(&old, &task.find_level("START.NW").unwrap()));
+        assert_eq!(&task.find_level("start.nw").unwrap().board[..2], &[1, 1]);
+
+        let changed_time =
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(old.mod_time + 10);
+        std::fs::write(&path, "not a level").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(changed_time)
+            .unwrap();
+        assert_eq!(
+            Level::load(&fixture.0, "start.nw").unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        task.check_levels();
+        let retained = task.find_level("start.nw").unwrap();
+        assert!(Arc::ptr_eq(&old, &retained));
+        assert_eq!(retained.board, old.board);
+        assert_eq!(retained.links.len(), 1);
+        assert!(Arc::ptr_eq(
+            &unrelated,
+            &task.find_level("other.nw").unwrap()
+        ));
+
+        // Recovery must not require another timestamp change after the failure.
+        std::fs::write(&path, "GLEVNW01\nBOARD 0 0 2 0 ACAC\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(changed_time)
+            .unwrap();
+        let disk = Level::load(&fixture.0, "start.nw").unwrap();
+        assert_eq!(disk.mod_time, old.mod_time + 10);
+        assert_eq!(&disk.board[..2], &[2, 2]);
+        task.check_levels();
+        let recovered = task.find_level("start.nw").unwrap();
+        assert!(!Arc::ptr_eq(&old, &recovered));
+        assert_eq!(&recovered.board[..2], &[2, 2]);
+        assert!(recovered.links.is_empty());
+        assert_eq!(recovered.mod_time, disk.mod_time);
+        assert!(Arc::ptr_eq(
+            &unrelated,
+            &task.find_level("other.nw").unwrap()
+        ));
+        task.check_levels();
+        assert!(Arc::ptr_eq(
+            &recovered,
+            &task.find_level("start.nw").unwrap()
+        ));
+    }
+
     fn outbox() -> (Outbox, mpsc::UnboundedReceiver<Vec<Vec<u8>>>) {
         mpsc::unbounded_channel()
     }
