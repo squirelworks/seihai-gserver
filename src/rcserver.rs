@@ -292,4 +292,152 @@ mod tests {
             Some(Op::FlagsSet(vec!["server.a=1".into(), "server.b".into()]))
         );
     }
+
+    fn config_save_failure_and_retry(which: seihai_rc::server::ServerText, tag: &str) {
+        use seihai_core::protocol::split_messages;
+        use seihai_rc::server::{parse_text, ServerText};
+
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let root = std::env::temp_dir().join(format!(
+            "seihai-rc-config-failure-{tag}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let fixture = Fixture(root);
+        let files = Files::new(&fixture.0);
+        let run = |files: &Files, mut request: Vec<u8>| {
+            // The peer's Link::send appends one LF to each message.
+            request.push(b'\n');
+            let messages = split_messages(&request);
+            assert_eq!(messages.len(), 1);
+            let m = &messages[0];
+            files.run(&parse(m.id, &m.payload).unwrap()).unwrap()
+        };
+        let get = |files: &Files, kind: ServerText| {
+            let done = run(files, kind.get_message());
+            assert_eq!(done.replies.len(), 1);
+            let messages = split_messages(&done.replies[0]);
+            assert_eq!(messages.len(), 1);
+            assert_eq!(messages[0].id, kind.ids().1);
+            parse_text(&messages[0].payload)
+        };
+        let chat = |done: Done| {
+            assert_eq!(done.replies.len(), 1);
+            let messages = split_messages(&done.replies[0]);
+            assert_eq!(messages.len(), 1);
+            assert_eq!(messages[0].id, crate::rc::PLO_RC_CHAT);
+            text(&messages[0].payload)
+        };
+        let (name, other, old, changed, prefix) = match which {
+            ServerText::Options => (
+                "server.txt",
+                ServerText::Folders,
+                "# authored, \"old\"\nname = Before\nheartbeat = 1",
+                "# authored, \"new\"\nname = After\nheartbeat = 2",
+                "Server options",
+            ),
+            ServerText::Folders => (
+                "foldersconfig.txt",
+                ServerText::Options,
+                "# authored, \"old\"\nfile files/*.png\nlevel levels/*.nw",
+                "# authored, \"new\"\nfile images/*.png\nlevel levels/*.nw",
+                "Folder config",
+            ),
+        };
+        let (other_name, other_text, other_success) = match other {
+            ServerText::Options => (
+                "server.txt",
+                "name = Unrelated\nheartbeat = 1",
+                "Server options saved.",
+            ),
+            ServerText::Folders => (
+                "foldersconfig.txt",
+                "file retained/*.png\nlevel retained/*.nw",
+                "Folder config saved.",
+            ),
+        };
+        assert!(chat(run(&files, other.set_message(other_text))).starts_with(other_success));
+        assert!(chat(run(&files, which.set_message(old))).starts_with(&format!("{prefix} saved.")));
+        let path = fixture.0.join("config").join(name);
+        let unrelated = fixture.0.join("config").join(other_name);
+        let unrelated_bytes = std::fs::read(&unrelated).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), format!("{old}\n").as_bytes());
+        assert_eq!(get(&files, which), old.lines().collect::<Vec<_>>());
+
+        // Failure to create/write the sibling leaves the real target readable.
+        let temporary = path.with_extension("txt.new");
+        std::fs::create_dir(&temporary).unwrap();
+        assert!(chat(run(&files, which.set_message(changed)))
+            .starts_with(&format!("{prefix} not saved:")));
+        assert_eq!(std::fs::read(&path).unwrap(), format!("{old}\n").as_bytes());
+        assert_eq!(get(&files, which), old.lines().collect::<Vec<_>>());
+        assert_eq!(std::fs::read(&unrelated).unwrap(), unrelated_bytes);
+        std::fs::remove_dir(&temporary).unwrap();
+        assert!(
+            chat(run(&files, which.set_message(changed))).starts_with(&format!("{prefix} saved."))
+        );
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            format!("{changed}\n").as_bytes()
+        );
+        assert_eq!(
+            get(&Files::new(&fixture.0), which),
+            changed.lines().collect::<Vec<_>>()
+        );
+        assert!(!temporary.exists());
+
+        // A directory prevents replacement after the temporary write succeeds.
+        let backup = path.with_extension("txt.saved");
+        std::fs::rename(&path, &backup).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let final_text = format!("{changed}\n# after replacement failure");
+        assert!(chat(run(&files, which.set_message(&final_text)))
+            .starts_with(&format!("{prefix} not saved:")));
+        assert_eq!(
+            std::fs::read(&backup).unwrap(),
+            format!("{changed}\n").as_bytes()
+        );
+        assert_eq!(
+            std::fs::read(&temporary).unwrap(),
+            format!("{final_text}\n").as_bytes()
+        );
+        // The original file was deliberately moved away; existing Get is empty.
+        assert!(get(&files, which).is_empty());
+        assert_eq!(std::fs::read(&unrelated).unwrap(), unrelated_bytes);
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(&backup, &path).unwrap();
+        assert_eq!(get(&files, which), changed.lines().collect::<Vec<_>>());
+        assert!(chat(run(&files, which.set_message(&final_text)))
+            .starts_with(&format!("{prefix} saved.")));
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            format!("{final_text}\n").as_bytes()
+        );
+        assert_eq!(
+            get(&Files::new(&fixture.0), which),
+            final_text.lines().collect::<Vec<_>>()
+        );
+        assert_eq!(std::fs::read(&unrelated).unwrap(), unrelated_bytes);
+        assert_eq!(
+            get(&Files::new(&fixture.0), other),
+            other_text.lines().collect::<Vec<_>>()
+        );
+        assert!(!temporary.exists());
+        assert!(!backup.exists());
+    }
+
+    #[test]
+    fn option_save_failures_preserve_the_file_and_allow_explicit_retry() {
+        config_save_failure_and_retry(seihai_rc::server::ServerText::Options, "options");
+    }
+
+    #[test]
+    fn folder_save_failures_preserve_the_file_and_allow_explicit_retry() {
+        config_save_failure_and_retry(seihai_rc::server::ServerText::Folders, "folders");
+    }
 }
