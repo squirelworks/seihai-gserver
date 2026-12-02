@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+
+# Only newer runs of the same PR cancel each other. Main pushes stay independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Lab machine and VM names, home paths and image-relative code addresses
@@ -34,3 +40,6 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+        # Draft success means fmt/clippy passed, not that tests executed.
+        # Becoming ready triggers a fresh full run under the existing check names.
+        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
