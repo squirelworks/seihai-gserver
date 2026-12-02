@@ -4961,11 +4961,11 @@ mod tests {
         assert_eq!(task.nc_store(StoreOp::ClassNames), class_names);
         assert_eq!(task.nc_store(StoreOp::WeaponNames), weapon_names);
         assert_eq!(
-            std::fs::read(&class_path.with_extension("saved")).unwrap(),
+            std::fs::read(class_path.with_extension("saved")).unwrap(),
             old_class.as_bytes()
         );
         assert_eq!(
-            std::fs::read(&weapon_path.with_extension("saved")).unwrap(),
+            std::fs::read(weapon_path.with_extension("saved")).unwrap(),
             old_weapon.as_bytes()
         );
         assert_eq!(std::fs::read(&other_class).unwrap(), b"// retained class");
