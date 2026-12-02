@@ -1,10 +1,7 @@
 Notes for the next seihai-gserver release.
 
-<<<<<<< HEAD
 - Tests: cover cached level retention after a missing or invalid backing file, then recovery at the failed reload's timestamp without disturbing another cached level. No production reload-policy change.
-=======
 - CI: run formatting and Clippy on drafts, add full tests when ready and on subsequent ready-PR pushes, and cancel only superseded runs of the same PR. Main-push checks and existing check names remain unchanged.
->>>>>>> origin/main
 
 - Tests: cover failed NC class/weapon saves retaining live assets and saved backups, then identical retry and fresh reload at the original file paths. No production or durability-policy change.
 
