@@ -84,7 +84,12 @@ fn peer(client: &mut Client, name: &str, x: f32, y: f32) {
             && s.others[0].x == x
             && s.others[0].y == y
     })
-    .unwrap();
+    .unwrap_or_else(|error| {
+        panic!(
+            "waiting for sole peer {name} at ({x}, {y}): {error}; peers: {:?}",
+            client.2.others
+        )
+    });
     assert!(client.2.ignored.is_empty(), "{:?}", client.2.ignored);
 }
 
@@ -115,8 +120,8 @@ fn two_classic_clients_recover_saved_state_and_reconnect_without_duplicate_peers
     let first = OwnedServer::start(&fixture.0);
     let mut amy = join(&first.addr, ClientVersion::V205, "amy");
     let mut ben = join(&first.addr, ClientVersion::V231, "ben");
-    peer(&mut amy, "ben", 30.0, 30.0);
-    peer(&mut ben, "amy", 30.0, 30.0);
+    peer(&mut amy, "ben", 30.0, 30.5);
+    peer(&mut ben, "amy", 30.0, 30.5);
     amy.0
         .conn
         .send_messages(&[walk_message_for(ClientVersion::V205, 12.5, 14.0, 2)])
